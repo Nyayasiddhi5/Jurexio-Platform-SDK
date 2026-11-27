@@ -114,7 +114,7 @@ import {
   nvModelGovernanceService, nvComplianceExportService, nvConsentService,
   nvIncidentService, nvBulkAnalysisService, nvContractPlaybookService,
   nvCalendarExtractionService, nvCustomAgentService, nvEmailClassificationService,
-  nvMemoryService, nvRAGService, nvProtocolRegistryService, nvToolExecutionService,
+  nvMemoryService, nvRAGService, callerTenantId, nvProtocolRegistryService, nvToolExecutionService,
   nvUsageService, nvStreamingService, classifyRiskLevel,
   nvAgentChain, nvBMAD, nvParlant,
 } from '../services/jrx-orchestration-services.js';
@@ -4228,7 +4228,21 @@ router.delete('/memory/clear', authenticateToken, async (req: Request, res: Resp
 
 router.post('/rag/ingest', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await nvRAGService.ingestDocument(req.body);
+    const tenantId = callerTenantId(req.user);
+    const userId = req.user?.id;
+    if (!tenantId || !userId) return void sendApiError(res, 'FORBIDDEN');
+    const body = (req.body ?? {}) as { title?: unknown; content?: unknown; fileType?: unknown; metadata?: unknown };
+    if (typeof body.title !== 'string' || !body.title.trim() || typeof body.content !== 'string' || !body.content) {
+      return void sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'title and content are required' });
+    }
+    const result = await nvRAGService.ingestDocument({
+      tenantId,
+      userId: String(userId),
+      title: body.title,
+      content: body.content,
+      fileType: typeof body.fileType === 'string' ? body.fileType : undefined,
+      metadata: body.metadata,
+    });
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -4237,7 +4251,9 @@ router.post('/rag/ingest', authenticateToken, async (req: Request, res: Response
 
 router.post('/rag/search', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const { query, tenantId, limit } = req.body;
+    const tenantId = callerTenantId(req.user);
+    if (!tenantId) return void sendApiError(res, 'FORBIDDEN');
+    const { query, limit } = req.body ?? {};
     if (!query) return void sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'query is required' });
     const result = await nvRAGService.searchChunks({ query, tenantId, limit });
     res.json({ success: true, data: result });
@@ -4248,7 +4264,9 @@ router.post('/rag/search', authenticateToken, async (req: Request, res: Response
 
 router.get('/rag/documents', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await nvRAGService.getDocuments(req.query.tenantId as string);
+    const tenantId = callerTenantId(req.user);
+    if (!tenantId) return void sendApiError(res, 'FORBIDDEN');
+    const result = await nvRAGService.getDocuments(tenantId);
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -4257,7 +4275,10 @@ router.get('/rag/documents', authenticateToken, async (req: Request, res: Respon
 
 router.delete('/rag/documents/:id', authenticateToken, requireRole('org_admin'), async (req: Request, res: Response) => {
   try {
-    await nvRAGService.deleteDocument((req.params.id as string));
+    const tenantId = callerTenantId(req.user);
+    if (!tenantId) return void sendApiError(res, 'FORBIDDEN');
+    const deleted = await nvRAGService.deleteDocument(String(req.params.id ?? ''), tenantId);
+    if (!deleted) return void sendApiError(res, 'NOT_FOUND');
     res.json({ success: true, data: { deleted: true } });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -4349,6 +4370,7 @@ router.get('/dashboard', authenticateToken, async (req: Request, res: Response) 
   try {
     if (!db) { sendApiError(res, 'DB_UNAVAILABLE'); return; }
     const tenantId = req.query.tenantId as string;
+    const ragTenant = callerTenantId(req.user);
     const [usage, feedback, hitl, agents, protocols, incidents, rag, memory] = await Promise.all([
       nvUsageService.getUsageStats(tenantId || 'system', 30).catch(() => ({})),
       nvFeedbackService.getFeedbackStats(undefined, tenantId).catch(() => ({})),
@@ -4356,7 +4378,7 @@ router.get('/dashboard', authenticateToken, async (req: Request, res: Response) 
       nvAgentMetricsService.getAgentMetrics(undefined, tenantId).catch(() => []),
       nvProtocolRegistryService.getRegistry().catch(() => []),
       nvIncidentService.getIncidents(tenantId, 'open').catch(() => []),
-      nvRAGService.getDocuments(tenantId).catch(() => []),
+      (ragTenant ? nvRAGService.getDocuments(ragTenant) : Promise.resolve([])).catch(() => []),
       db.execute(sql`SELECT COUNT(*) as total FROM nv_schema.memory_entries`).then((r: any) => r.rows?.[0]).catch(() => ({ total: 0 })),
     ]);
 

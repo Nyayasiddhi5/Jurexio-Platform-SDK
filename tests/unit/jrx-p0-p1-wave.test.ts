@@ -255,7 +255,7 @@ describe('NV-DB-INDEX-OPTIMIZE-001 — migration safety', () => {
 
 describe('NV-DUAL-RAG-TABLE-001 — the collision is documented, not silently merged', () => {
   it('records which table actually holds the data and stays schema-qualified', () => {
-    const svc = read('services/jrx-orchestration-services.ts');
+    const svc = read('services/jrx-tenant-rag-service.ts');
     expect(svc).toContain('NV-DUAL-RAG-TABLE-001');
     expect(svc).toContain('757 rows');
     expect(svc).toContain('INSERT INTO nv_schema.rag_documents');
