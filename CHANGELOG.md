@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-LEGAL-CHAT-OWNERSHIP-TESTS-001 (2026-11-27)
+
+- Unit tests for legal chat session and orchestration ownership: cross-user denial on `/send`, `/feedback`, timeline replay, and session read; parameterized ids; fail-closed lookup errors; numeric-string owner ids; superadmin timeline bypass without a database read.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
