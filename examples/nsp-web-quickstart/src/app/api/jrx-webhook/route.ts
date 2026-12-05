@@ -6,7 +6,7 @@
  * constant time. Rejects payloads older than 5 minutes (replay window).
  */
 
-import { NextRequest } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const runtime = 'nodejs';

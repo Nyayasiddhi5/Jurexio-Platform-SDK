@@ -2,6 +2,12 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-QUICKSTART-WEBHOOK-STREAM-TESTS-001 (2026-12-05)
+
+- Unit tests for the quickstart webhook receiver (raw-body HMAC, 5 minute replay window, numeric timestamps, prefix binding) and proxy (server key injection, credential stripping, encoding strip).
+- Unit tests for `JrxStreamReader` SSE reassembly, one-time gated text replacement, and stream auth.
+- SDK barrel exports `JrxClient` and `JrxHttpClient` once so the package test runner can load `src/index.ts`.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
