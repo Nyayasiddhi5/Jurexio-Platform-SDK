@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Fixed — JRX-NYAYAWATCH-OWNERSHIP-001 (2026-12-05)
+
+- NyayaWatch list, create, overwrite, and delete now use the authenticated caller. A query, path, or body user id can no longer read or replace another user's rules, and a scan no longer returns another user's rule id. A missing owner returns no rules.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

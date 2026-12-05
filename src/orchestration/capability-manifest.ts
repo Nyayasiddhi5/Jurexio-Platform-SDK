@@ -3153,8 +3153,8 @@ function buildNyayaToolsCapabilities(): CapabilityDescriptor[] {
           if (i.statuteId && i.sectionNumber) {
             return svc.checkStatuteValidity(i.statuteId, i.sectionNumber);
           }
-          if (i.op === 'digest') return svc.generateDigest(jur, i.days ?? 7);
-          return { alerts: await svc.scanForChanges(jur, i.days ?? 7) };
+          if (i.op === 'digest') return svc.generateDigest(jur, i.days ?? 7, ctx.userId);
+          return { alerts: await svc.scanForChanges(jur, i.days ?? 7, ctx.userId) };
         },
       ),
     },

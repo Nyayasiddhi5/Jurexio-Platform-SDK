@@ -237,11 +237,36 @@ export class NvNyayaWatchService {
 
   async listWatchRules(userId?: string): Promise<WatchRule[]> {
     await this.hydrateFromDb();
-    const all = Array.from(this.watchRules.values());
-    return userId ? all.filter(r => r.userId === userId) : all;
+    // A missing owner must not become "every tenant". Callers that do not
+    // know who is asking get nothing.
+    if (!userId) return [];
+    return Array.from(this.watchRules.values()).filter(r => r.userId === userId);
   }
 
-  async scanForChanges(jurisdiction: JurisdictionCode, sinceDays: number = 7): Promise<AmendmentAlert[]> {
+  async findWatchRule(ruleId: string): Promise<WatchRule | undefined> {
+    await this.hydrateFromDb();
+    return this.watchRules.get(ruleId);
+  }
+
+  /**
+   * Delete one rule only when it belongs to `ownerId`.
+   * Missing and cross-owner are distinct so the route can 404 vs 403.
+   */
+  async removeWatchRuleForOwner(ruleId: string, ownerId: string): Promise<'removed' | 'missing' | 'forbidden'> {
+    await this.hydrateFromDb();
+    const existing = this.watchRules.get(ruleId);
+    if (!existing) return 'missing';
+    if (existing.userId !== ownerId) return 'forbidden';
+    this.watchRules.delete(ruleId);
+    void this.deletePersisted(ruleId);
+    return 'removed';
+  }
+
+  async scanForChanges(
+    jurisdiction: JurisdictionCode,
+    sinceDays: number = 7,
+    ownerId?: string,
+  ): Promise<AmendmentAlert[]> {
     await this.hydrateFromDb();
     const startTime = Date.now();
     const sinceDate = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000);
@@ -261,9 +286,14 @@ export class NvNyayaWatchService {
       const alerts: AmendmentAlert[] = [];
 
       for (const event of events) {
-        const matchedRules = this.matchRules(event, jurisdiction);
+        // Rule ids are per-user secrets (they authorize delete). Only the
+        // caller's matches are returned. Without a caller, keep public
+        // high-severity events and attach no rule ids.
+        const matchedRules = this.matchRules(event, jurisdiction)
+          .filter(rule => ownerId !== undefined && rule.userId === ownerId);
+        const publicSeverity = event.severity === 'critical' || event.severity === 'major';
 
-        if (matchedRules.length > 0 || event.severity === 'critical' || event.severity === 'major') {
+        if (matchedRules.length > 0 || publicSeverity) {
           alerts.push({
             eventId: event.id,
             jurisdiction,
@@ -303,8 +333,8 @@ export class NvNyayaWatchService {
     }
   }
 
-  async generateDigest(jurisdiction: JurisdictionCode, days: number = 7): Promise<WatchDigest> {
-    const alerts = await this.scanForChanges(jurisdiction, days);
+  async generateDigest(jurisdiction: JurisdictionCode, days: number = 7, ownerId?: string): Promise<WatchDigest> {
+    const alerts = await this.scanForChanges(jurisdiction, days, ownerId);
     return {
       period: `Last ${days} days`,
       jurisdiction,

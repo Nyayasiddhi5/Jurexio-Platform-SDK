@@ -23,6 +23,29 @@ const logger = createLogger('./jrx-legal-tools-routes');
 const router = Router();
 
 /**
+ * NyayaWatch owner. Body, query, and path user ids are never a principal:
+ * a signed-in caller must not read, write, or delete another user's rules.
+ * SDK keys with no end-user pin fall back to the application id so a partner
+ * key stays in its own bucket.
+ */
+function watchPrincipal(req: Request): string | undefined {
+  const sdkCtx = (req as any).sdkContext;
+  const raw = sdkCtx?.customerUserId
+    ?? (req as any).user?.id
+    ?? (req as any).user?.userId
+    ?? sdkCtx?.userId
+    ?? sdkCtx?.applicationId;
+  if (raw === undefined || raw === null) return undefined;
+  const id = String(raw).trim();
+  return id.length > 0 ? id : undefined;
+}
+
+function claimedWatchUser(claimed: unknown, owner: string): boolean {
+  if (claimed === undefined || claimed === null || claimed === '') return false;
+  return String(claimed) !== owner;
+}
+
+/**
  * NV-MEM-TENANT-001 — durable memory scope comes from the authenticated
  * principal. A body/query `userId` is accepted only as a write hint and never
  * widens a read.
@@ -273,9 +296,14 @@ router.get('/graph/stats', async (_req: Request, res: Response) => {
 
 router.post('/watch/scan', async (req: Request, res: Response) => {
   try {
+    const owner = watchPrincipal(req);
+    if (!owner) {
+      sendApiError(res, 'UNAUTHORIZED', { overrideMessage: 'authenticated user context is required' });
+      return;
+    }
     const { jurisdiction, sinceDays } = req.body;
     if (!jurisdiction) { sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'jurisdiction is required' }); return; }
-    const alerts = await nvNyayaWatchService.scanForChanges(jurisdiction, sinceDays || 7);
+    const alerts = await nvNyayaWatchService.scanForChanges(jurisdiction, sinceDays || 7, owner);
     res.json({ success: true, data: alerts });
   } catch (error: any) {
     logger.error({ route: 'watch/scan', error: (error as Error).message });
@@ -285,9 +313,14 @@ router.post('/watch/scan', async (req: Request, res: Response) => {
 
 router.post('/watch/digest', async (req: Request, res: Response) => {
   try {
+    const owner = watchPrincipal(req);
+    if (!owner) {
+      sendApiError(res, 'UNAUTHORIZED', { overrideMessage: 'authenticated user context is required' });
+      return;
+    }
     const { jurisdiction, days } = req.body;
     if (!jurisdiction) { sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'jurisdiction is required' }); return; }
-    const digest = await nvNyayaWatchService.generateDigest(jurisdiction, days || 7);
+    const digest = await nvNyayaWatchService.generateDigest(jurisdiction, days || 7, owner);
     res.json({ success: true, data: digest });
   } catch (error: any) {
     logger.error({ route: 'watch/digest', error: (error as Error).message });
@@ -298,19 +331,21 @@ router.post('/watch/digest', async (req: Request, res: Response) => {
 router.post('/watch/rules', async (req: Request, res: Response) => {
   try {
     const body = req.body || {};
-    const sdkCtx = (req as any).sdkContext;
-    const userId = String(
-      body.userId
-      || sdkCtx?.customerUserId
-      || (req as any).user?.id
-      || sdkCtx?.applicationId
-      || 'nsp-org',
-    );
+    const userId = watchPrincipal(req);
+    if (!userId) {
+      sendApiError(res, 'UNAUTHORIZED', { overrideMessage: 'authenticated user context is required' });
+      return;
+    }
+    if (claimedWatchUser(body.userId, userId)) {
+      sendApiError(res, 'FORBIDDEN', { overrideMessage: 'cannot create a watch rule for another user' });
+      return;
+    }
     const actRef = body.actRef || body.statute || body.act || body.keyword;
     const jurisdiction = String(body.jurisdiction || 'IN').toUpperCase() as any;
     const id = String(body.id || `nw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-    if (!userId) {
-      sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'userId or authenticated org context is required' });
+    const existing = await nvNyayaWatchService.findWatchRule(id);
+    if (existing && existing.userId !== userId) {
+      sendApiError(res, 'FORBIDDEN', { overrideMessage: 'cannot overwrite another user\'s watch rule' });
       return;
     }
     const statutes = Array.isArray(body.statutes)
@@ -350,15 +385,16 @@ router.post('/watch/rules', async (req: Request, res: Response) => {
 
 router.get('/watch/rules', async (req: Request, res: Response) => {
   try {
-    const sdkCtx = (req as any).sdkContext;
-    const userId = String(
-      req.query.userId
-      || sdkCtx?.customerUserId
-      || (req as any).user?.id
-      || sdkCtx?.applicationId
-      || '',
-    );
-    const rules = await nvNyayaWatchService.listWatchRules(userId || undefined);
+    const owner = watchPrincipal(req);
+    if (!owner) {
+      sendApiError(res, 'UNAUTHORIZED', { overrideMessage: 'authenticated user context is required' });
+      return;
+    }
+    if (claimedWatchUser(req.query.userId, owner)) {
+      sendApiError(res, 'FORBIDDEN', { overrideMessage: 'cannot list another user\'s watch rules' });
+      return;
+    }
+    const rules = await nvNyayaWatchService.listWatchRules(owner);
     res.json({
       success: true,
       status: 'ok',
@@ -380,7 +416,16 @@ router.get('/watch/rules', async (req: Request, res: Response) => {
 
 router.get('/watch/rules/:userId', async (req: Request, res: Response) => {
   try {
-    const rules = await nvNyayaWatchService.listWatchRules(String(req.params.userId));
+    const owner = watchPrincipal(req);
+    if (!owner) {
+      sendApiError(res, 'UNAUTHORIZED', { overrideMessage: 'authenticated user context is required' });
+      return;
+    }
+    if (claimedWatchUser(req.params.userId, owner)) {
+      sendApiError(res, 'FORBIDDEN', { overrideMessage: 'cannot list another user\'s watch rules' });
+      return;
+    }
+    const rules = await nvNyayaWatchService.listWatchRules(owner);
     res.json({
       success: true,
       status: 'ok',
@@ -399,8 +444,27 @@ router.get('/watch/rules/:userId', async (req: Request, res: Response) => {
 
 router.delete('/watch/rules/:ruleId', async (req: Request, res: Response) => {
   try {
-    const ok = nvNyayaWatchService.removeWatchRule(String(req.params.ruleId));
-    res.json({ success: true, status: 'ok', deleted: ok });
+    const owner = watchPrincipal(req);
+    if (!owner) {
+      sendApiError(res, 'UNAUTHORIZED', { overrideMessage: 'authenticated user context is required' });
+      return;
+    }
+    const outcome = await nvNyayaWatchService.removeWatchRuleForOwner(String(req.params.ruleId), owner);
+    switch (outcome) {
+      case 'removed':
+        res.json({ success: true, status: 'ok', deleted: true });
+        return;
+      case 'missing':
+        sendApiError(res, 'NOT_FOUND', { overrideMessage: 'watch rule not found' });
+        return;
+      case 'forbidden':
+        sendApiError(res, 'FORBIDDEN', { overrideMessage: 'watch rule does not belong to caller' });
+        return;
+      default: {
+        const _exhaustive: never = outcome;
+        safeError(res, _exhaustive, 500);
+      }
+    }
   } catch {
     safeError(res, 'Failed to delete watch rule', 500);
   }
