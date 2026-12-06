@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-GOVERNANCE-SQL-TESTS-001 (2026-12-06)
+
+- Unit tests for the governance Postgres namespace: default `jrx_schema`, `JRX_PG_SCHEMA` override, cutover read order, and rejection of schema or table names that are not a single identifier. Lookup values stay bound parameters, and an empty or non-string id is not treated as a registry hit.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
