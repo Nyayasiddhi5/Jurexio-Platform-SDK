@@ -936,17 +936,21 @@ export class NvCalendarExtractionService {
   }
 
   async getEvents(params: { tenantId?: string; userId?: string; matterId?: string; status?: string }): Promise<any[]> {
-    if (params.matterId) {
-      const result = await db.execute(sql`SELECT * FROM nv_schema.calendar_events WHERE matter_id = ${params.matterId} AND status = 'active' ORDER BY event_date ASC`);
-      return result.rows || [];
-    }
-    if (params.userId) {
-      const result = await db.execute(sql`SELECT * FROM nv_schema.calendar_events WHERE user_id = ${params.userId} AND status = 'active' ORDER BY event_date ASC`);
-      return result.rows || [];
-    }
-    const result = params.tenantId
-      ? await db.execute(sql`SELECT * FROM nv_schema.calendar_events WHERE tenant_id = ${params.tenantId} AND status = 'active' ORDER BY event_date ASC LIMIT 100`)
-      : await db.execute(sql`SELECT * FROM nv_schema.calendar_events WHERE status = 'active' ORDER BY event_date ASC LIMIT 100`);
+    // A missing owner used to fall through to a tenant-wide or global SELECT,
+    // and a matter id was queried with no user predicate. Both returned other
+    // users' hearing dates and the document excerpt stored in description.
+    const userId = typeof params.userId === 'string' ? params.userId.trim() : '';
+    if (!userId) return [];
+    const matterId = typeof params.matterId === 'string' && params.matterId.trim() ? params.matterId.trim() : null;
+    const tenantId = typeof params.tenantId === 'string' && params.tenantId.trim() ? params.tenantId.trim() : null;
+    const result = await db.execute(sql`
+      SELECT * FROM nv_schema.calendar_events
+      WHERE user_id = ${userId}
+        AND status = 'active'
+        AND (${matterId}::text IS NULL OR matter_id = ${matterId})
+        AND (${tenantId}::text IS NULL OR tenant_id = ${tenantId})
+      ORDER BY event_date ASC
+    `);
     return result.rows || [];
   }
 }
@@ -1066,16 +1070,21 @@ export class NvEmailClassificationService {
     return { priority, action, confidence };
   }
 
-  async getClassifications(tenantId?: string, status?: string): Promise<any[]> {
-    if (tenantId && status) {
-      const result = await db.execute(sql`SELECT * FROM nv_schema.email_classifications WHERE tenant_id = ${tenantId} AND status = ${status} ORDER BY created_at DESC LIMIT 50`);
-      return result.rows || [];
-    }
-    if (tenantId) {
-      const result = await db.execute(sql`SELECT * FROM nv_schema.email_classifications WHERE tenant_id = ${tenantId} ORDER BY created_at DESC LIMIT 50`);
-      return result.rows || [];
-    }
-    const result = await db.execute(sql`SELECT * FROM nv_schema.email_classifications ORDER BY created_at DESC LIMIT 50`);
+  async getClassifications(params: { userId?: string; tenantId?: string; status?: string } = {}): Promise<any[]> {
+    // An omitted user id used to select the latest rows across every tenant,
+    // including email_from, email_subject, and email_body_snippet.
+    const userId = typeof params.userId === 'string' ? params.userId.trim() : '';
+    if (!userId) return [];
+    const tenantId = typeof params.tenantId === 'string' && params.tenantId.trim() ? params.tenantId.trim() : null;
+    const status = typeof params.status === 'string' && params.status.trim() ? params.status.trim() : null;
+    const result = await db.execute(sql`
+      SELECT * FROM nv_schema.email_classifications
+      WHERE user_id = ${userId}
+        AND (${tenantId}::text IS NULL OR tenant_id = ${tenantId})
+        AND (${status}::text IS NULL OR status = ${status})
+      ORDER BY created_at DESC
+      LIMIT 50
+    `);
     return result.rows || [];
   }
 }

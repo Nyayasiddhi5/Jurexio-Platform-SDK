@@ -4118,8 +4118,9 @@ router.post('/calendar/extract', authenticateToken, async (req: Request, res: Re
   try {
     const { documentText, matterId, jurisdiction } = req.body;
     if (!documentText) return void sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'documentText is required' });
+    const userId = String(req.user?.id || req.user?.userId || '').trim();
     const result = await nvCalendarExtractionService.extractFromDocument({
-      documentText, tenantId: req.body.tenantId, userId: req.user?.id, matterId, jurisdiction,
+      documentText, tenantId: req.body.tenantId, userId: userId || undefined, matterId, jurisdiction,
     });
     res.json({ success: true, data: result });
   } catch (error: any) {
@@ -4129,9 +4130,11 @@ router.post('/calendar/extract', authenticateToken, async (req: Request, res: Re
 
 router.get('/calendar/events', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await nvCalendarExtractionService.getEvents({
-      tenantId: req.query.tenantId as string, userId: req.query.userId as string, matterId: req.query.matterId as string,
-    });
+    const userId = String(req.user?.id || req.user?.userId || '').trim();
+    if (!userId) return void sendApiError(res, 'BAD_REQUEST', { status: 401, overrideMessage: 'authenticated user id required' });
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+    const matterId = typeof req.query.matterId === 'string' ? req.query.matterId : undefined;
+    const result = await nvCalendarExtractionService.getEvents({ tenantId, userId, matterId });
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -4140,7 +4143,21 @@ router.get('/calendar/events', authenticateToken, async (req: Request, res: Resp
 
 router.post('/email/classify', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await nvEmailClassificationService.classifyEmail(req.body);
+    const userId = String(req.user?.id || req.user?.userId || '').trim();
+    if (!userId) return void sendApiError(res, 'BAD_REQUEST', { status: 401, overrideMessage: 'authenticated user id required' });
+    const body = (req.body ?? {}) as {
+      tenantId?: string;
+      emailSubject?: string;
+      emailFrom?: string;
+      emailBodySnippet?: string;
+    };
+    const result = await nvEmailClassificationService.classifyEmail({
+      tenantId: body.tenantId ?? '',
+      emailSubject: body.emailSubject ?? '',
+      emailFrom: body.emailFrom ?? '',
+      emailBodySnippet: body.emailBodySnippet ?? '',
+      userId,
+    });
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -4149,7 +4166,11 @@ router.post('/email/classify', authenticateToken, async (req: Request, res: Resp
 
 router.get('/email/classifications', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await nvEmailClassificationService.getClassifications(req.query.tenantId as string, req.query.status as string);
+    const userId = String(req.user?.id || req.user?.userId || '').trim();
+    if (!userId) return void sendApiError(res, 'BAD_REQUEST', { status: 401, overrideMessage: 'authenticated user id required' });
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const result = await nvEmailClassificationService.getClassifications({ userId, tenantId, status });
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
