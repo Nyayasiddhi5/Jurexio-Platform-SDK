@@ -12,7 +12,7 @@ const logger = createLogger('auth');
 const ACCESS_TOKEN_EXPIRY_HOURS = SECURITY_CONFIG.session.jwtExpiryHours;
 const REFRESH_TOKEN_EXPIRY_DAYS = SECURITY_CONFIG.session.refreshTokenExpiryDays;
 
-function getJwtSecret(): string {
+export function getJwtSecret(): string {
   // JRX-AUDIT-A1 (2026-05-05): centralized JWT-secret resolution.
   // Accept any of JRX_JWT_SECRET, JWT_SECRET, NS_JWT_SECRET (in priority order)
   // to avoid the historical triple-naming split-brain. All three should ideally

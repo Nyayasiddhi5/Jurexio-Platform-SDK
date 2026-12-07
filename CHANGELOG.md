@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Fixed — JRX-HITL-REVIEW-AUTHZ-001 (2026-12-07)
+
+- HITL pending list, stats, single-review read, and decide now require an org admin (own organization only) or a platform reviewer. A normal signed-in user can no longer read or approve another tenant's high-risk output. The stats stream verifies the query JWT with the platform secret and pins org admins to their organization. Decision notes accept the Command Centre `reason` field.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

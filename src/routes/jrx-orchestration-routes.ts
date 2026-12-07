@@ -1,6 +1,7 @@
 // JRX-NS-021 (2026-05-05): pre-existing strict-null cluster (gateway runs via tsx).
 import { Router, Request, Response } from 'express';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
+import { getJwtSecret } from '../middleware/jrx-auth.js';
 import { dualSdkOrJwt } from '../middleware/jrx-dual-auth.js';
 import { partnerIndiaScopeMiddleware } from '../middleware/jrx-partner-india-scope.js';
 import {
@@ -130,6 +131,7 @@ import { isJrxFeatureOn } from '../config/jrx-feature-flags.js';
 import { appendAuditRecord } from '../middleware/jrx-sdk-tracking-middleware.js';
 import { getRequestUsage, claimRequestUsageForBilling } from '../utils/jrx-request-usage-context.js';
 import { nvHitlEventBus, type HitlChangeEvent } from '../services/jrx-hitl-event-bus.js';
+import { resolveHitlAccess, type HitlPrincipal } from '../services/jrx-hitl-access.js';
 import jwt from 'jsonwebtoken';
 
 
@@ -3345,7 +3347,9 @@ router.post('/hitl/workflow/execute', authenticateToken, async (req: Request, re
 
 router.get('/hitl/pending', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await nvHITLService.getPendingReviews(req.query.tenantId as string);
+    const access = resolveHitlAccess(req.user, req.query.tenantId as string | undefined);
+    if (!access) return void sendApiError(res, 'FORBIDDEN');
+    const result = await nvHITLService.getPendingReviews(access.tenantId);
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -3354,7 +3358,9 @@ router.get('/hitl/pending', authenticateToken, async (req: Request, res: Respons
 
 router.get('/hitl/stats', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await nvHITLService.getReviewStats(req.query.tenantId as string);
+    const access = resolveHitlAccess(req.user, req.query.tenantId as string | undefined);
+    if (!access) return void sendApiError(res, 'FORBIDDEN');
+    const result = await nvHITLService.getReviewStats(access.tenantId);
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -3373,27 +3379,31 @@ router.get('/hitl/stats', authenticateToken, async (req: Request, res: Response)
 // behaviour exposed through `req.user`) OR `?token=…` query param verified
 // with the same secret. No new auth header invented (NV-AUTH-HEADER-001).
 //
-// Tenant filter: `?tenantId=US|IN|…` is honored — the stream only emits when
-// the change touches that tenant (or when the change has no tenant_id, since
-// those rows show up in every tenant's aggregation anyway).
+// Tenant filter: `?tenantId=US|IN|…` is honored for platform operators — the
+// stream only emits when the change touches that tenant (or when the change
+// has no tenant_id, since those rows show up in every tenant's aggregation
+// anyway). An org admin is pinned to their own organization and cannot
+// subscribe to another tenant by passing the query. The query JWT is verified
+// with the same secret as authenticateToken (no dev-secret fallback).
 const HITL_STREAM_HEARTBEAT_MS = 25_000;
 const HITL_STREAM_DEBOUNCE_MS = 200;
-const HITL_JWT_SECRET = process.env.JRX_JWT_SECRET || process.env.JWT_SECRET || 'dev-secret';
-function decodeHitlQueryToken(req: Request): { id?: string | number } | null {
+function decodeHitlQueryToken(req: Request): HitlPrincipal | null {
   const token = (req.query.token as string) || '';
   if (!token) return null;
-  try { return jwt.verify(token, HITL_JWT_SECRET) as { id?: string | number }; }
+  try { return jwt.verify(token, getJwtSecret()) as HitlPrincipal; }
   catch { return null; }
 }
 router.get('/hitl/stats/stream', async (req: Request, res: Response) => {
-  const headerUser = (req as Request & { user?: { id?: string | number } }).user;
+  const headerUser = (req as Request & { user?: HitlPrincipal }).user;
   const queryUser = headerUser ? null : decodeHitlQueryToken(req);
   const user = headerUser ?? queryUser;
   if (!user) {
     return void res.status(401).json({ success: false, message: 'Access token required', code: 'AUTH_TOKEN_MISSING' });
   }
+  const access = resolveHitlAccess(user, req.query.tenantId as string | undefined);
+  if (!access) return void sendApiError(res, 'FORBIDDEN');
 
-  const tenantFilter = ((req.query.tenantId as string) || '').trim() || undefined;
+  const tenantFilter = access.tenantId;
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -3477,7 +3487,9 @@ router.get('/hitl/:reviewId', authenticateToken, async (req: Request, res: Respo
     if (!UUID_RE.test(reviewId)) {
       return void sendApiError(res, 'NOT_FOUND');
     }
-    const result = await nvHITLService.getReviewById(reviewId);
+    const access = resolveHitlAccess(req.user);
+    if (!access) return void sendApiError(res, 'FORBIDDEN');
+    const result = await nvHITLService.getReviewById(reviewId, access.tenantId);
     if (!result) return void sendApiError(res, 'NOT_FOUND');
     res.json({ success: true, data: result });
   } catch (error: any) {
@@ -3491,12 +3503,24 @@ router.post('/hitl/:reviewId/decision', authenticateToken, async (req: Request, 
     if (!UUID_RE.test(reviewId)) {
       return void sendApiError(res, 'NOT_FOUND');
     }
-    const { decision, notes, modifiedOutput } = req.body;
+    const access = resolveHitlAccess(req.user);
+    if (!access) return void sendApiError(res, 'FORBIDDEN');
+    const { decision, notes, reason, modifiedOutput } = req.body ?? {};
     if (!decision || !['approved', 'rejected', 'modified'].includes(String(decision))) {
       return void sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'decision must be approved|rejected|modified' });
     }
     const reviewerId = req.user?.id || 'system';
-    const result = await nvHITLService.submitDecision(reviewId, decision, reviewerId, notes, modifiedOutput);
+    // Command Centre posts `reason`; the column is reviewer_notes. Keep both.
+    const reviewerNotes = typeof notes === 'string' ? notes : typeof reason === 'string' ? reason : undefined;
+    const result = await nvHITLService.submitDecision(
+      reviewId,
+      decision,
+      reviewerId,
+      reviewerNotes,
+      modifiedOutput,
+      access.tenantId,
+    );
+    if (!result) return void sendApiError(res, 'NOT_FOUND');
     res.json({ success: true, data: result });
   } catch (error: any) {
     safeError(res, error, 500);
@@ -4349,10 +4373,11 @@ router.get('/dashboard', authenticateToken, async (req: Request, res: Response) 
   try {
     if (!db) { sendApiError(res, 'DB_UNAVAILABLE'); return; }
     const tenantId = req.query.tenantId as string;
+    const hitlAccess = resolveHitlAccess(req.user, tenantId);
     const [usage, feedback, hitl, agents, protocols, incidents, rag, memory] = await Promise.all([
       nvUsageService.getUsageStats(tenantId || 'system', 30).catch(() => ({})),
       nvFeedbackService.getFeedbackStats(undefined, tenantId).catch(() => ({})),
-      nvHITLService.getReviewStats(tenantId).catch(() => ({})),
+      (hitlAccess ? nvHITLService.getReviewStats(hitlAccess.tenantId) : Promise.resolve({})).catch(() => ({})),
       nvAgentMetricsService.getAgentMetrics(undefined, tenantId).catch(() => []),
       nvProtocolRegistryService.getRegistry().catch(() => []),
       nvIncidentService.getIncidents(tenantId, 'open').catch(() => []),

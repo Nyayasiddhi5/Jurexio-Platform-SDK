@@ -159,17 +159,27 @@ export class NvHITLService {
     return { required: true, reviewId, status: 'pending_review' };
   }
 
-  async submitDecision(reviewId: string, decision: string, reviewerId: string, notes?: string, modifiedOutput?: string): Promise<any> {
-    const result = await db.execute(sql`
-      UPDATE nv_schema.hitl_reviews SET reviewer_id = ${reviewerId}, reviewer_decision = ${decision}, reviewer_notes = ${notes || null}, modified_output = ${modifiedOutput || null}, review_status = ${decision === 'approved' ? 'approved' : decision === 'rejected' ? 'rejected' : 'modified'}, reviewed_at = NOW()
-      WHERE id = ${reviewId} RETURNING *
-    `);
+  async submitDecision(reviewId: string, decision: string, reviewerId: string, notes?: string, modifiedOutput?: string, tenantId?: string): Promise<any> {
+    // A tenant predicate is a hard AND, never `(NULL IS NULL OR tenant_id = $1)`.
+    // The latter is true for every row when the caller omits a tenant, so an
+    // org admin could approve another firm's review by id.
+    const reviewStatus = decision === 'approved' ? 'approved' : decision === 'rejected' ? 'rejected' : 'modified';
+    const result = tenantId
+      ? await db.execute(sql`
+        UPDATE nv_schema.hitl_reviews SET reviewer_id = ${reviewerId}, reviewer_decision = ${decision}, reviewer_notes = ${notes || null}, modified_output = ${modifiedOutput || null}, review_status = ${reviewStatus}, reviewed_at = NOW()
+        WHERE id = ${reviewId} AND tenant_id = ${tenantId} RETURNING *
+      `)
+      : await db.execute(sql`
+        UPDATE nv_schema.hitl_reviews SET reviewer_id = ${reviewerId}, reviewer_decision = ${decision}, reviewer_notes = ${notes || null}, modified_output = ${modifiedOutput || null}, review_status = ${reviewStatus}, reviewed_at = NOW()
+        WHERE id = ${reviewId} RETURNING *
+      `);
     const row = result.rows?.[0] as { tenant_id?: string | null } | undefined;
+    if (!row) return null;
     // Task #314 — fan-out to /hitl/stats/stream SSE subscribers. tenant_id
     // is taken from the updated row so per-tenant streams only see their
-    // own changes.
-    publishHitlChange(row?.tenant_id ?? null, 'decided');
-    return row || null;
+    // own changes. A miss (wrong tenant) must not wake every subscriber.
+    publishHitlChange(row.tenant_id ?? null, 'decided');
+    return row;
   }
 
   async getPendingReviews(tenantId?: string, limit: number = 50): Promise<any[]> {
@@ -179,8 +189,10 @@ export class NvHITLService {
     return result.rows || [];
   }
 
-  async getReviewById(reviewId: string): Promise<any> {
-    const result = await db.execute(sql`SELECT * FROM nv_schema.hitl_reviews WHERE id = ${reviewId}`);
+  async getReviewById(reviewId: string, tenantId?: string): Promise<any> {
+    const result = tenantId
+      ? await db.execute(sql`SELECT * FROM nv_schema.hitl_reviews WHERE id = ${reviewId} AND tenant_id = ${tenantId}`)
+      : await db.execute(sql`SELECT * FROM nv_schema.hitl_reviews WHERE id = ${reviewId}`);
     return result.rows?.[0] || null;
   }
 
