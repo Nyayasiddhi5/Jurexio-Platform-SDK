@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-DIGITAL-TWIN-ORG-ACL-001 (2026-12-19)
+
+- Digital twin routes now use the JWT `organizationId` and enforce twin ownership. A signed-in caller can no longer list, read, rewrite, simulate, or archive another organization's case or contract twins.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

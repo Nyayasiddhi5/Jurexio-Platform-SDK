@@ -36,8 +36,57 @@ function userId(req: Request): string {
   return req.user?.userId || req.user?.id || 'anonymous';
 }
 
-function orgId(req: Request): string | undefined {
-  return req.user?.orgId || (req.query.orgId as string) || undefined;
+const CROSS_ORG_ROLES = new Set(['super_admin', 'platform_admin']);
+
+function callerOrgId(req: Request): string | undefined {
+  const user = req.user as { organizationId?: string | number | null; orgId?: string | number | null } | undefined;
+  const raw = user?.organizationId ?? user?.orgId;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  return String(raw);
+}
+
+function claimedOrgId(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  return String(value);
+}
+
+function sameOrg(left: unknown, right: unknown): boolean {
+  const a = claimedOrgId(left);
+  const b = claimedOrgId(right);
+  return Boolean(a && b && a === b);
+}
+
+/**
+ * JWT auth stores the tenant on `organizationId`. The previous helper read
+ * `req.user.orgId` and then trusted `?orgId=`, so a signed-in caller with no
+ * query filter listed every twin, and get/mutate/delete never checked the
+ * twin's organization.
+ */
+function resolveScopedOrgId(
+  req: Request,
+  claimed: unknown,
+): { ok: true; orgId: string } | { ok: false; status: number; error: string } {
+  const caller = callerOrgId(req);
+  const role = (req.user as { role?: string } | undefined)?.role;
+  const claimedOrg = claimedOrgId(claimed);
+
+  if (role && CROSS_ORG_ROLES.has(role)) {
+    const orgId = claimedOrg || caller;
+    if (!orgId) return { ok: false, status: 403, error: 'organization context is required' };
+    return { ok: true, orgId };
+  }
+
+  if (!caller) return { ok: false, status: 403, error: 'organization context is required' };
+  if (claimedOrg && claimedOrg !== caller) {
+    return { ok: false, status: 403, error: "Cannot access another organization's digital twins" };
+  }
+  return { ok: true, orgId: caller };
+}
+
+function twinVisibleToCaller(req: Request, twin: { organizationId?: string }): boolean {
+  const role = (req.user as { role?: string } | undefined)?.role;
+  if (role && CROSS_ORG_ROLES.has(role)) return true;
+  return sameOrg(twin.organizationId, callerOrgId(req));
 }
 
 function paramId(value: string | string[] | undefined): string {
@@ -102,9 +151,14 @@ router.post('/', authenticateToken, async (req: Request, res: Response) => {
       res.status(400).json({ success: false, error: 'Validation failed', details: result.error.errors });
       return;
     }
+    const scope = resolveScopedOrgId(req, result.data.organizationId);
+    if (!scope.ok) {
+      res.status(scope.status).json({ success: false, error: scope.error });
+      return;
+    }
     const input = {
       ...result.data,
-      organizationId: result.data.organizationId || orgId(req),
+      organizationId: scope.orgId,
     };
     const twin = await digitalTwinService.createTwin({
       ...input,
@@ -130,12 +184,14 @@ router.post('/', authenticateToken, async (req: Request, res: Response) => {
 
 router.get('/', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const requestOrgId = (req.query.orgId as string) || orgId(req);
-    let twins = await digitalTwinService.getAllTwins();
-
-    if (requestOrgId) {
-      twins = twins.filter(t => t.organizationId === requestOrgId);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) {
+      res.status(scope.status).json({ success: false, error: scope.error });
+      return;
     }
+    const requestOrgId = scope.orgId;
+    let twins = await digitalTwinService.getAllTwins();
+    twins = twins.filter(t => sameOrg(t.organizationId, requestOrgId));
 
     const { type, status, jurisdiction } = req.query;
     if (type) twins = twins.filter(t => t.type === type);
@@ -174,7 +230,7 @@ router.get('/', authenticateToken, async (req: Request, res: Response) => {
 router.get('/:twinId', authenticateToken, async (req: Request, res: Response) => {
   try {
     const twin = await digitalTwinService.getTwin(paramId(req.params.twinId));
-    if (!twin) {
+    if (!twin || !twinVisibleToCaller(req, twin)) {
       res.status(404).json({ success: false, error: `Digital twin not found: ${paramId(req.params.twinId)}` });
       return;
     }
@@ -189,7 +245,7 @@ router.get('/:twinId', authenticateToken, async (req: Request, res: Response) =>
 router.post('/:twinId/event', authenticateToken, async (req: Request, res: Response) => {
   try {
     const twin = await digitalTwinService.getTwin(paramId(req.params.twinId));
-    if (!twin) {
+    if (!twin || !twinVisibleToCaller(req, twin)) {
       res.status(404).json({ success: false, error: `Digital twin not found: ${paramId(req.params.twinId)}` });
       return;
     }
@@ -236,7 +292,7 @@ router.post('/:twinId/event', authenticateToken, async (req: Request, res: Respo
 router.post('/:twinId/simulate', authenticateToken, async (req: Request, res: Response) => {
   try {
     const twin = await digitalTwinService.getTwin(paramId(req.params.twinId));
-    if (!twin) {
+    if (!twin || !twinVisibleToCaller(req, twin)) {
       res.status(404).json({ success: false, error: `Digital twin not found: ${paramId(req.params.twinId)}` });
       return;
     }
@@ -278,6 +334,11 @@ router.post('/:twinId/simulate', authenticateToken, async (req: Request, res: Re
 
 router.post('/:twinId/alerts/:alertId/ack', authenticateToken, async (req: Request, res: Response) => {
   try {
+    const twin = await digitalTwinService.getTwin(paramId(req.params.twinId));
+    if (!twin || !twinVisibleToCaller(req, twin)) {
+      res.status(404).json({ success: false, error: 'Twin or alert not found' });
+      return;
+    }
     const success = await digitalTwinService.acknowledgeAlert(paramId(req.params.twinId), paramId(req.params.alertId));
     if (!success) {
       res.status(404).json({ success: false, error: 'Twin or alert not found' });
@@ -296,6 +357,11 @@ router.post('/:twinId/alerts/:alertId/ack', authenticateToken, async (req: Reque
 
 router.delete('/:twinId', authenticateToken, async (req: Request, res: Response) => {
   try {
+    const twin = await digitalTwinService.getTwin(paramId(req.params.twinId));
+    if (!twin || !twinVisibleToCaller(req, twin)) {
+      res.status(404).json({ success: false, error: `Digital twin not found: ${paramId(req.params.twinId)}` });
+      return;
+    }
     const success = await digitalTwinService.archiveTwin(paramId(req.params.twinId));
     if (!success) {
       res.status(404).json({ success: false, error: `Digital twin not found: ${paramId(req.params.twinId)}` });
@@ -312,7 +378,13 @@ router.delete('/:twinId', authenticateToken, async (req: Request, res: Response)
 
 router.get('/entity/:entityId', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const twins = await digitalTwinService.getTwinsByEntity(paramId(req.params.entityId));
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) {
+      res.status(scope.status).json({ success: false, error: scope.error });
+      return;
+    }
+    const twins = (await digitalTwinService.getTwinsByEntity(paramId(req.params.entityId)))
+      .filter(t => sameOrg(t.organizationId, scope.orgId));
     res.json({
       success: true,
       data: {
@@ -330,11 +402,14 @@ router.get('/entity/:entityId', authenticateToken, async (req: Request, res: Res
 
 router.get('/meta/stats', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const requestOrgId = (req.query.orgId as string) || orgId(req);
-    let twins = await digitalTwinService.getAllTwins();
-    if (requestOrgId) {
-      twins = twins.filter(t => t.organizationId === requestOrgId);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) {
+      res.status(scope.status).json({ success: false, error: scope.error });
+      return;
     }
+    const requestOrgId = scope.orgId;
+    let twins = await digitalTwinService.getAllTwins();
+    twins = twins.filter(t => sameOrg(t.organizationId, requestOrgId));
 
     const byType = twins.reduce((acc, t) => { acc[t.type] = (acc[t.type] || 0) + 1; return acc; }, {} as Record<string, number>);
     const byStatus = twins.reduce((acc, t) => { acc[t.status] = (acc[t.status] || 0) + 1; return acc; }, {} as Record<string, number>);
