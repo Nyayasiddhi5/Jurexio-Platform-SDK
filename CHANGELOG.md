@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-NV5-SDK-AUTH-TESTS-001 (2026-12-19)
+
+- Unit tests for the NV5 shared auth shim: `requireSdkKeyStrict` and `requireSdkKeyOnly` reject missing credentials before the gateway, JWT-shaped keys are refused on SDK-key-only routes, `requireScope` allows only `*`, `all`, or an exact match, and `delegateTo` restores the caller URL when the canonical router declines.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
