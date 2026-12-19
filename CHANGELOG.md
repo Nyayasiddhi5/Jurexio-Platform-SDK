@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-PHASE5-ORG-SCOPE-001 (2026-12-19)
+
+- Phase 5 org-memory, billing, lineage, and marketplace install routes now use the authenticated organization. A signed-in caller can no longer read or write another org's stored memory, invoices, usage, or lineage audit by supplying that org's id.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

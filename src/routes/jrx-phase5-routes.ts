@@ -20,6 +20,51 @@ function userId(req: Request): string {
   return req.user?.userId || req.user?.id || 'anonymous';
 }
 
+const CROSS_ORG_ROLES = new Set(['super_admin', 'platform_admin']);
+
+function callerOrgId(req: Request): string | undefined {
+  const user = req.user as { organizationId?: string | number | null; orgId?: string | number | null } | undefined;
+  const raw = user?.organizationId ?? user?.orgId;
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  return String(raw);
+}
+
+function claimedOrgId(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  return String(value);
+}
+
+/**
+ * Org-scoped Phase 5 reads and writes must use the authenticated org.
+ * A query or body orgId is accepted only when it matches the caller, or
+ * when the caller is a cross-org admin. Falling back to userId previously
+ * treated a missing org claim as a different tenant key.
+ */
+function resolveScopedOrgId(
+  req: Request,
+  claimed: unknown,
+): { ok: true; orgId: string } | { ok: false; status: number; error: string } {
+  const caller = callerOrgId(req);
+  const role = (req.user as { role?: string } | undefined)?.role;
+  const claimedOrg = claimedOrgId(claimed);
+
+  if (role && CROSS_ORG_ROLES.has(role)) {
+    const orgId = claimedOrg || caller;
+    if (!orgId) return { ok: false, status: 403, error: 'organization context is required' };
+    return { ok: true, orgId };
+  }
+
+  if (!caller) return { ok: false, status: 403, error: 'organization context is required' };
+  if (claimedOrg && claimedOrg !== caller) {
+    return { ok: false, status: 403, error: "Cannot access another organization's data" };
+  }
+  return { ok: true, orgId: caller };
+}
+
+function rejectOrgScope(res: Response, scope: { ok: false; status: number; error: string }): void {
+  res.status(scope.status).json({ success: false, error: scope.error });
+}
+
 // ── Health Check ─────────────────────────────────────────────────────────────
 router.get('/phase5/health', (_req: Request, res: Response) => {
   res.json({
@@ -109,7 +154,9 @@ router.post('/marketplace/agents/:id/install', authenticateToken, async (req: Re
     // @ts-expect-error NV-TS230 legacy typing gap (TS2345)
     const listingId = parseInt(req.params.id);
     if (isNaN(listingId)) { res.status(400).json({ success: false, error: 'Invalid listing ID' }); return; }
-    const result = await nvMarketplace.installAgent({ listingId, buyerId: userId(req), orgId: req.body.orgId });
+    const scope = resolveScopedOrgId(req, req.body?.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
+    const result = await nvMarketplace.installAgent({ listingId, buyerId: userId(req), orgId: scope.orgId });
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
@@ -147,36 +194,41 @@ router.get('/marketplace/stats', authenticateToken, async (_req: Request, res: R
 // ── Billing ───────────────────────────────────────────────────────────────────
 router.post('/billing/track', authenticateToken, requireRole('org_admin', 'super_admin'), async (req: Request, res: Response) => {
   try {
-    const { orgId, activityType, resourceId, units, unitPrice, tier } = req.body;
-    if (!orgId) { res.status(400).json({ success: false, error: 'orgId is required' }); return; }
+    const { orgId: claimedOrg, activityType, resourceId, units, unitPrice, tier } = req.body;
+    const scope = resolveScopedOrgId(req, claimedOrg);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
     if (!activityType) { res.status(400).json({ success: false, error: 'activityType is required' }); return; }
-    const result = await nvAutoBilling.trackActivity({ orgId, userId: userId(req), activityType, resourceId, units, unitPrice, tier });
+    const result = await nvAutoBilling.trackActivity({ orgId: scope.orgId, userId: userId(req), activityType, resourceId, units, unitPrice, tier });
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
 
 router.post('/billing/invoices/generate', authenticateToken, requireRole('org_admin', 'super_admin'), async (req: Request, res: Response) => {
   try {
-    const { orgId, periodStart, periodEnd } = req.body;
-    if (!orgId || !periodStart || !periodEnd) { res.status(400).json({ success: false, error: 'orgId, periodStart, periodEnd are required' }); return; }
-    const result = await nvAutoBilling.generateInvoice({ orgId, periodStart, periodEnd });
+    const { orgId: claimedOrg, periodStart, periodEnd } = req.body;
+    const scope = resolveScopedOrgId(req, claimedOrg);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
+    if (!periodStart || !periodEnd) { res.status(400).json({ success: false, error: 'periodStart and periodEnd are required' }); return; }
+    const result = await nvAutoBilling.generateInvoice({ orgId: scope.orgId, periodStart, periodEnd });
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
 
 router.get('/billing/invoices', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const orgId = (req.query.orgId as string) || userId(req);
-    const result = await nvAutoBilling.getInvoices(orgId);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
+    const result = await nvAutoBilling.getInvoices(scope.orgId);
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
 
 router.get('/billing/usage', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const orgId = (req.query.orgId as string) || userId(req);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
     const days = parseInt(req.query.days as string || '30');
-    const result = await nvAutoBilling.getUsageSummary(orgId, days);
+    const result = await nvAutoBilling.getUsageSummary(scope.orgId, days);
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
@@ -378,19 +430,22 @@ router.post('/rag/multi-source', authenticateToken, async (req: Request, res: Re
 
 router.post('/rag/org-memory', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const { orgId, key, value, expiresInDays } = req.body;
-    if (!orgId || !key || !value) { res.status(400).json({ success: false, error: 'orgId, key, value are required' }); return; }
-    const result = await nvRAGEnhancements.storeOrgMemory({ orgId, key, value, expiresInDays });
+    const { orgId: claimedOrg, key, value, expiresInDays } = req.body;
+    const scope = resolveScopedOrgId(req, claimedOrg);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
+    if (!key || !value) { res.status(400).json({ success: false, error: 'key and value are required' }); return; }
+    const result = await nvRAGEnhancements.storeOrgMemory({ orgId: scope.orgId, key, value, expiresInDays });
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
 
 router.get('/rag/org-memory', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const orgId = (req.query.orgId as string) || userId(req);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
     const query = req.query.query as string || '';
     if (!query) { res.status(400).json({ success: false, error: 'query parameter is required' }); return; }
-    const memories = await nvRAGEnhancements.retrieveOrgMemory({ orgId, query, limit: parseInt(req.query.limit as string || '5') });
+    const memories = await nvRAGEnhancements.retrieveOrgMemory({ orgId: scope.orgId, query, limit: parseInt(req.query.limit as string || '5') });
     const withDecay = nvRAGEnhancements.applyForgettingCurve(memories);
     res.json({ success: true, data: withDecay });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
@@ -455,31 +510,42 @@ router.get('/lineage/:requestId', authenticateToken, async (req: Request, res: R
     // @ts-expect-error NV-TS230 legacy typing gap (TS2345)
     const result = await nvDataLineage.getLineage(req.params.requestId);
     if (!result) { res.status(404).json({ success: false, error: 'Lineage event not found' }); return; }
+    const eventOrg = claimedOrgId(result.org_id ?? result.orgId);
+    const role = (req.user as { role?: string } | undefined)?.role;
+    if (!eventOrg && !(role && CROSS_ORG_ROLES.has(role))) {
+      res.status(404).json({ success: false, error: 'Lineage event not found' });
+      return;
+    }
+    const scope = resolveScopedOrgId(req, eventOrg);
+    if (!scope.ok) { res.status(404).json({ success: false, error: 'Lineage event not found' }); return; }
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
 
 router.get('/lineage/org/report', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const orgId = (req.query.orgId as string) || userId(req);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
     const days = parseInt(req.query.days as string || '30');
-    const result = await nvDataLineage.getLineageReport(orgId, days);
+    const result = await nvDataLineage.getLineageReport(scope.orgId, days);
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
 
 router.get('/lineage/org/audit', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const orgId = (req.query.orgId as string) || userId(req);
-    const result = await nvDataLineage.exportLineageAudit(orgId, req.query.start as string, req.query.end as string);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
+    const result = await nvDataLineage.exportLineageAudit(scope.orgId, req.query.start as string, req.query.end as string);
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
 
 router.get('/lineage/summary', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const orgId = (req.query.orgId as string) || userId(req);
-    const result = await nvDataLineage.getLineageReport(orgId, 7);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
+    const result = await nvDataLineage.getLineageReport(scope.orgId, 7);
     res.json({ success: true, data: result });
   } catch (err: any) { res.status(500).json({ success: false, error: sanitizeErrorForClient(err) }); }
 });
@@ -517,7 +583,9 @@ router.get('/grpo/suggestions', authenticateToken, async (req: Request, res: Res
 // ── GAP-029: Agent Metrics Analytics Dashboard ────────────────────────────────
 router.get('/analytics/agent-metrics', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const orgId = (req.query.orgId as string) || userId(req);
+    const scope = resolveScopedOrgId(req, req.query.orgId);
+    if (!scope.ok) { rejectOrgScope(res, scope); return; }
+    const orgId = scope.orgId;
     const days = parseInt(req.query.days as string || '30');
     const [lineageReport, topAgents, redTeamResults] = await Promise.all([
       nvDataLineage.getLineageReport(orgId, days),
