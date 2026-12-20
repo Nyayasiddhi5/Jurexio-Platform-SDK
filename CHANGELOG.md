@@ -2,6 +2,11 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-RAG-PRIVATE-EDJ-ISOLATION-001 (2026-12-20)
+
+- Global `retrieveKnowledge()` no longer returns document-orchestrator chunks (`citation_ref` prefix `edj:`). Those rows hold uploaded contract text with no tenant column, so Queen / Auto-RAG / legal chat could otherwise surface another user's documents.
+- Document delete now removes those chunks by `citation_ref` instead of non-existent `doc_id` / `user_id` columns.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

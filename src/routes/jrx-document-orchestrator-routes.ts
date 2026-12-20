@@ -372,8 +372,9 @@ router.delete('/:docId', async (req: Request, res: Response) => {
       logger.warn('document_erasure_no_storage_row', { docId, userId });
     }
 
-    // Remove chunks from knowledge_chunks table
-    await db.execute(sql`DELETE FROM knowledge_chunks WHERE doc_id = ${docId} AND user_id = ${userId}`).catch(() => {});
+    // Live knowledge_chunks has no doc_id/user_id columns. Private ingest
+    // stamps citation_ref as `edj:<docId>|…`, which is the only durable key.
+    await db.execute(sql`DELETE FROM knowledge_chunks WHERE citation_ref LIKE ${`edj:${docId}|%`}`).catch(() => {});
     /* `status='deleted'` rather than `'failed'`: a deletion is not an ingest failure, and
      * conflating them made erasures indistinguishable from processing errors in the audit
      * trail. `retrievable=false` so no retrieval path can surface it again. */

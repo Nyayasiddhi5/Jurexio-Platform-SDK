@@ -20,6 +20,19 @@ import { createLogger } from '../utils/logger.js';
 
 const logger = createLogger('rag-service');
 
+/**
+ * Document-orchestrator ingests stamp `citation_ref` as `edj:<docId>|…`.
+ * Those rows land in the global `knowledge_chunks` table with no tenant or
+ * user columns, so every Queen / Auto-RAG / legal-chat retrieval would
+ * otherwise return another user's uploaded contract text.
+ */
+export const PRIVATE_EDJ_CITATION_PREFIX = 'edj:';
+const PRIVATE_EDJ_CITATION_LIKE = `${PRIVATE_EDJ_CITATION_PREFIX}%`;
+
+export function isPrivateEdjCitationRef(citationRef: string | null | undefined): boolean {
+  return typeof citationRef === 'string' && citationRef.startsWith(PRIVATE_EDJ_CITATION_PREFIX);
+}
+
 const openaiClient = new OpenAI({
   apiKey: process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY || '',
   baseURL: process.env.OPENROUTER_API_KEY ? 'https://openrouter.ai/api/v1' : undefined,
@@ -146,6 +159,7 @@ async function vectorSearch(
     WHERE
       (${jurisdiction} = 'ALL' OR jurisdiction = ${jurisdiction} OR jurisdiction = 'ALL')
       AND (${domain} = 'ALL' OR domain = ${domain} OR domain = 'general')
+      AND (citation_ref IS NULL OR citation_ref NOT LIKE ${PRIVATE_EDJ_CITATION_LIKE})
       AND embedding IS NOT NULL
     ORDER BY embedding <=> ${vectorStr}::vector
     LIMIT ${topK}
@@ -260,6 +274,7 @@ export async function lookupByCitationRefs(
     WHERE citation_ref = ANY(${refs}::text[])
       AND (${jurisdiction} = 'ALL' OR jurisdiction = ${jurisdiction})
       AND (${domain} = 'ALL' OR domain = ${domain} OR domain = 'general')
+      AND (citation_ref IS NULL OR citation_ref NOT LIKE ${PRIVATE_EDJ_CITATION_LIKE})
     LIMIT ${limit}
   `);
   return (result.rows as any[]).map(row => ({
@@ -291,6 +306,7 @@ async function bm25Search(
       WHERE citation_ref = ANY(${citationRefs}::text[])
         AND (${jurisdiction} = 'ALL' OR jurisdiction = ${jurisdiction})
         AND (${domain} = 'ALL' OR domain = ${domain} OR domain = 'general')
+        AND (citation_ref IS NULL OR citation_ref NOT LIKE ${PRIVATE_EDJ_CITATION_LIKE})
       LIMIT ${topK}
     `);
     if ((refResult.rows as any[]).length > 0) {
@@ -333,6 +349,7 @@ async function bm25Search(
       )
       AND (${jurisdiction} = 'ALL' OR jurisdiction = ${jurisdiction})
       AND (${domain} = 'ALL' OR domain = ${domain} OR domain = 'general')
+      AND (citation_ref IS NULL OR citation_ref NOT LIKE ${PRIVATE_EDJ_CITATION_LIKE})
     ORDER BY score DESC
     LIMIT ${topK}
   `);
