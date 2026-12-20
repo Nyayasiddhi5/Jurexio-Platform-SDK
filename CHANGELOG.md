@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-AUTH-CONSENT-CSRF-TESTS-001 (2026-12-20)
+
+- Unit tests for `extractSdkApiKey` (X-API-Key precedence, Bearer fallback, query-string rejection), `dualSdkOrJwt` routing (SDK key vs Console JWT), CSRF origin enforcement on auth mutations, DPDPA consent identity/enforcement, and BIPA Illinois written-consent gating.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
