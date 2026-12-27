@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-STATUTE-AMEND-ADMIN-GATE-001 (2026-12-27)
+
+- `POST /api/jrx/jrx-legal-tools/amend/record` now requires `admin` (or `super_admin`). Any signed-in JWT or SDK caller could previously close the current `nv_statute_versions` row and insert attacker-controlled section text that NyayaCompare, NyayaWatch validity, and as-of lookups then treated as current law. Incomplete bodies also continued into the write after the 400 response.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

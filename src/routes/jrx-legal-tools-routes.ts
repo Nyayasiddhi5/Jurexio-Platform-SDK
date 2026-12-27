@@ -442,11 +442,12 @@ router.post('/compare/versions', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/amend/record', async (req: Request, res: Response) => {
+router.post('/amend/record', requireRole('admin'), async (req: Request, res: Response) => {
   try {
     const record = req.body;
     if (!record.statuteId || !record.sectionNumber || !record.jurisdiction || !record.newText || !record.effectiveDate) {
       sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'statuteId, sectionNumber, jurisdiction, newText, effectiveDate required' });
+      return;
     }
     record.effectiveDate = new Date(record.effectiveDate);
     await nvNyayaAmendService.recordAmendment(record);
