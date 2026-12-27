@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-TENANT-AUDIT-PAYMENT-COVERAGE-001 (2026-12-27)
+
+- Unit tests for customer-org RBAC fail-closed scoping, customer-org header parsing, Console JWT → `sdkContext` bridging, canonical audit hash verification, audit-chain read tenancy, org RLS match and identifier guards, strict document share-grant middleware, and Razorpay webhook HMAC verification.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
