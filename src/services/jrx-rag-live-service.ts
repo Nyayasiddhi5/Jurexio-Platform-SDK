@@ -114,7 +114,7 @@ async function vectorSearch(
 
   try {
     const embeddingStr = `[${embedding.join(',')}]`;
-    const params: (string | number)[] = [embeddingStr, topK, minSimilarity];
+    const params: (string | number)[] = [embeddingStr, topK, minSimilarity, String(namespace)];
     let jurisdictionFilter = '';
     if (jurisdiction) {
       jurisdictionFilter = ` AND jurisdiction = $${params.length + 1}`;
@@ -138,7 +138,7 @@ async function vectorSearch(
          jurisdiction,
          1 - (embedding <=> $1::vector) AS similarity
        FROM rag_documents
-       WHERE namespace = '${namespace}'${jurisdictionFilter}
+       WHERE namespace = $4${jurisdictionFilter}
          AND 1 - (embedding <=> $1::vector) >= $3
        ORDER BY embedding <=> $1::vector
        LIMIT $2`,
@@ -164,7 +164,7 @@ async function vectorSearch(
 async function keywordSearch(options: RagQueryOptions): Promise<RagDocument[]> {
   const { query, namespace = 'default', jurisdiction, topK = 5 } = options;
   try {
-    const params: (string | number)[] = [`%${query}%`, topK];
+    const params: (string | number)[] = [`%${query}%`, topK, String(namespace)];
     let jurisdictionFilter = '';
     if (jurisdiction) {
       jurisdictionFilter = ` AND jurisdiction = $${params.length + 1}`;
@@ -178,7 +178,7 @@ async function keywordSearch(options: RagQueryOptions): Promise<RagDocument[]> {
     }>(
       `SELECT id::text, content, metadata, namespace, jurisdiction
        FROM rag_documents
-       WHERE namespace = '${namespace}'
+       WHERE namespace = $3
          AND content ILIKE $1${jurisdictionFilter}
        LIMIT $2`,
       params

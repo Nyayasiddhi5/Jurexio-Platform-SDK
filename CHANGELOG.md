@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-RAG-NAMESPACE-SQLI-001 (2026-12-28)
+
+- Live RAG vector and keyword retrieval now bind `namespace` as a SQL parameter. `POST /api/jrx/rag/query` with `raw: true` previously interpolated the caller-supplied namespace into `rag_documents` queries.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
