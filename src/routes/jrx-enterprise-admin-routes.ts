@@ -37,6 +37,47 @@ function hasRoleAccess(userRole: string, minRole: string): boolean {
   return (ROLE_HIERARCHY[userRole] || 0) >= (ROLE_HIERARCHY[minRole] || 0);
 }
 
+function callerOrgId(req: Request): number | null {
+  const caller = req.user as { organizationId?: string | number; organization_id?: string | number } | undefined;
+  const raw = caller?.organizationId ?? caller?.organization_id;
+  if (raw == null || raw === '') return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isSuperAdmin(req: Request): boolean {
+  return (req.user?.role || '') === 'super_admin';
+}
+
+function sameOrgId(left: unknown, right: unknown): boolean {
+  if (left == null || right == null || left === '' || right === '') return false;
+  return String(left) === String(right);
+}
+
+async function loadAdminTargetUser(userId: number): Promise<{ id: number; role: string; org_id: number | null } | null> {
+  if (!db) return null;
+  const result = await db.execute(sql`
+    SELECT id, role, org_id FROM nv_users WHERE id = ${userId} LIMIT 1
+  `);
+  const row = ((result.rows ?? [])[0] ?? null) as { id?: number; role?: string; org_id?: number | null } | null;
+  if (!row || row.id == null) return null;
+  return { id: Number(row.id), role: String(row.role || 'user'), org_id: row.org_id == null ? null : Number(row.org_id) };
+}
+
+function denyCrossOrgAdmin(req: Request, res: Response, targetOrgId: number | null, targetRole?: string): boolean {
+  if (isSuperAdmin(req)) return false;
+  const mine = callerOrgId(req);
+  if (mine == null || !sameOrgId(mine, targetOrgId)) {
+    res.status(403).json({ success: false, error: 'Cannot manage another organization' });
+    return true;
+  }
+  if (targetRole && !hasRoleAccess(req.user?.role || 'user', targetRole)) {
+    res.status(403).json({ success: false, error: 'Cannot manage a user with a higher role than your own' });
+    return true;
+  }
+  return false;
+}
+
 // ── /organizations schema-resilience (JRX-ENT-ORG-500 fix, 2026-06-03) ────────
 // EC2 dev-edge drift: the member/app sub-counts referenced `nv_users.org_id`
 // and `nv_sdk_applications.organization_id`. The runtime SDK-apps table is
@@ -126,6 +167,11 @@ router.patch('/organizations/:id', authenticateToken, requireRole('org_admin', '
     if (!db) { res.status(500).json({ success: false, error: 'Database not available' }); return; }
     const { id } = req.params;
     const { name, tier, isActive, settings } = req.body;
+    const orgId = parseInt(String(id), 10);
+    if (!Number.isFinite(orgId)) {
+      res.status(400).json({ success: false, error: 'Invalid organization id' }); return;
+    }
+    if (denyCrossOrgAdmin(req, res, orgId)) return;
     const result = await db.execute(sql`
       UPDATE nv_organizations SET
         name = COALESCE(${name || null}, name),
@@ -207,10 +253,21 @@ router.post('/users', authenticateToken, requireRole('org_admin', 'super_admin')
     if (!hasRoleAccess(callerRole, targetRole) && callerRole !== 'super_admin') {
       res.status(403).json({ success: false, error: 'Cannot create user with higher role than your own' }); return;
     }
+    let targetOrgId = organizationId ? parseInt(String(organizationId), 10) : null;
+    if (!isSuperAdmin(req)) {
+      const mine = callerOrgId(req);
+      if (mine == null) {
+        res.status(403).json({ success: false, error: 'Cannot manage another organization' }); return;
+      }
+      if (targetOrgId != null && Number.isFinite(targetOrgId) && targetOrgId !== mine) {
+        res.status(403).json({ success: false, error: 'Cannot manage another organization' }); return;
+      }
+      targetOrgId = mine;
+    }
     const hashedPassword = await bcrypt.hash(password, 12);
     const result = await db.execute(sql`
       INSERT INTO nv_users (email, password_hash, full_name, role, tier, org_id, is_active, created_at, updated_at)
-      VALUES (${email}, ${hashedPassword}, ${fullName || null}, ${targetRole}, ${tier || 'pro'}, ${organizationId ? parseInt(String(organizationId)) : null}, true, NOW(), NOW())
+      VALUES (${email}, ${hashedPassword}, ${fullName || null}, ${targetRole}, ${tier || 'pro'}, ${targetOrgId != null && Number.isFinite(targetOrgId) ? targetOrgId : null}, true, NOW(), NOW())
       RETURNING id, email, full_name, role, tier, org_id, is_active, created_at
     `);
     res.status(201).json({ success: true, data: (result.rows ?? [])[0] });
@@ -225,8 +282,23 @@ router.patch('/users/:id', authenticateToken, requireRole('org_admin', 'super_ad
     const { id } = req.params;
     const { fullName, role, isActive, organizationId, tier } = req.body;
     const callerRole = req.user?.role || 'user';
+    const targetUserId = parseInt(String(id), 10);
+    if (!Number.isFinite(targetUserId)) {
+      res.status(400).json({ success: false, error: 'Invalid user id' }); return;
+    }
+    const targetUser = await loadAdminTargetUser(targetUserId);
+    if (!targetUser) {
+      res.status(404).json({ success: false, error: 'User not found' }); return;
+    }
+    if (denyCrossOrgAdmin(req, res, targetUser.org_id, targetUser.role)) return;
     if (role && !hasRoleAccess(callerRole, role) && callerRole !== 'super_admin') {
       res.status(403).json({ success: false, error: 'Cannot assign role higher than your own' }); return;
+    }
+    if (!isSuperAdmin(req) && organizationId !== undefined) {
+      const nextOrg = organizationId ? parseInt(String(organizationId), 10) : null;
+      if (!sameOrgId(callerOrgId(req), nextOrg)) {
+        res.status(403).json({ success: false, error: 'Cannot manage another organization' }); return;
+      }
     }
     const result = await db.execute(sql`
       UPDATE nv_users SET
@@ -268,6 +340,15 @@ router.patch('/users/:id/role', authenticateToken, requireRole('org_admin', 'sup
     const { role } = req.body;
     if (!role || !ROLE_HIERARCHY[role]) { res.status(400).json({ success: false, error: 'Invalid role' }); return; }
     const callerRole = req.user?.role || 'user';
+    const targetUserId = parseInt(String(id), 10);
+    if (!Number.isFinite(targetUserId)) {
+      res.status(400).json({ success: false, error: 'Invalid user id' }); return;
+    }
+    const targetUser = await loadAdminTargetUser(targetUserId);
+    if (!targetUser) {
+      res.status(404).json({ success: false, error: 'User not found' }); return;
+    }
+    if (denyCrossOrgAdmin(req, res, targetUser.org_id, targetUser.role)) return;
     if (!hasRoleAccess(callerRole, role) && callerRole !== 'super_admin') {
       res.status(403).json({ success: false, error: 'Cannot assign role higher than your own' }); return;
     }

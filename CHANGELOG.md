@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-ENT-ADMIN-ORG-SCOPE-001 (2026-12-29)
+
+- `PATCH /api/jrx/enterprise/admin/organizations/:id`, `POST /users`, `PATCH /users/:id`, and `PATCH /users/:id/role` now require the target organization to match the caller's org unless the caller is `super_admin`. An `org_admin` can no longer change another firm's tier, deactivate its users, or assign roles across tenants.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
