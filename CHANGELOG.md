@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-INTERSERVICE-SIGNING-RATELIMIT-RBAC-001 (2026-12-29)
+
+- Unit tests for inter-service API-key fail-closed auth and permission gates, NSP response HMAC signing and streaming skip, per-org AI rate-limit fallback/isolation, and canonical `RBACService.checkAccess` allow/deny/inheritance decisions.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
