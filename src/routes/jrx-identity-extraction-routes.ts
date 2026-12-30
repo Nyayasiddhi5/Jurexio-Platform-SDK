@@ -13,7 +13,13 @@ const router = Router();
 router.post('/extract', authenticateToken, async (req: Request, res: Response) => {
   try {
     const user = req.user;
+    const callerId = user?.id || user?.userId;
     const { documentId, documentType } = req.body;
+
+    if (!callerId) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
 
     if (!documentId || !documentType) {
       res.status(400).json({ success: false, error: 'documentId and documentType are required' });
@@ -28,7 +34,7 @@ router.post('/extract', authenticateToken, async (req: Request, res: Response) =
 
     const result = await identityExtractionService.extractIdentityFields(
       documentId,
-      user.id || user.userId,
+      String(callerId),
       documentType,
       // @ts-expect-error NV-TS230 legacy typing gap (TS18048)
       user.organizationId
@@ -36,6 +42,10 @@ router.post('/extract', authenticateToken, async (req: Request, res: Response) =
 
     res.json({ success: true, data: result });
   } catch (error: any) {
+    if (error?.message === 'Document not found or text not extracted yet') {
+      res.status(404).json({ success: false, error: 'Document not found' });
+      return;
+    }
     logger.error('[IdentityExtraction] Extract error:', error);
     res.status(500).json({ success: false, error: sanitizeErrorForClient(error) });
   }
@@ -54,7 +64,17 @@ router.get('/extractions', authenticateToken, async (req: Request, res: Response
 
 router.get('/extractions/:id', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const extraction = await identityExtractionService.getExtraction(parseInt(String(req.params.id)));
+    const callerId = req.user?.id || req.user?.userId;
+    if (!callerId) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+    const extractionId = parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(extractionId) || extractionId <= 0) {
+      res.status(400).json({ success: false, error: 'Invalid extraction id' });
+      return;
+    }
+    const extraction = await identityExtractionService.getExtraction(extractionId, String(callerId));
     if (!extraction) {
       res.status(404).json({ success: false, error: 'Extraction not found' });
       return;
@@ -69,12 +89,26 @@ router.get('/extractions/:id', authenticateToken, async (req: Request, res: Resp
 router.post('/extractions/:id/review', authenticateToken, async (req: Request, res: Response) => {
   try {
     const user = req.user;
+    const callerId = user?.id || user?.userId;
+    if (!callerId) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+    const extractionId = parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(extractionId) || extractionId <= 0) {
+      res.status(400).json({ success: false, error: 'Invalid extraction id' });
+      return;
+    }
     const { correctedFields } = req.body;
     const result = await identityExtractionService.reviewExtraction(
-      parseInt(String(req.params.id)),
-      user.id || user.userId,
+      extractionId,
+      String(callerId),
       correctedFields
     );
+    if (!result) {
+      res.status(404).json({ success: false, error: 'Extraction not found' });
+      return;
+    }
     res.json({ success: true, data: result });
   } catch (error: any) {
     logger.error('[IdentityExtraction] Review error:', error);
@@ -84,7 +118,21 @@ router.post('/extractions/:id/review', authenticateToken, async (req: Request, r
 
 router.post('/extractions/:id/apply', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const result = await identityExtractionService.applyToProfile(parseInt(String(req.params.id)));
+    const callerId = req.user?.id || req.user?.userId;
+    if (!callerId) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+    const extractionId = parseInt(String(req.params.id), 10);
+    if (!Number.isInteger(extractionId) || extractionId <= 0) {
+      res.status(400).json({ success: false, error: 'Invalid extraction id' });
+      return;
+    }
+    const result = await identityExtractionService.applyToProfile(extractionId, String(callerId));
+    if (!result) {
+      res.status(404).json({ success: false, error: 'Extraction not found' });
+      return;
+    }
     res.json({ success: true, data: result });
   } catch (error: any) {
     logger.error('[IdentityExtraction] Apply error:', error);

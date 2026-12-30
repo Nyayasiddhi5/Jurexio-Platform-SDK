@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-IDENTITY-EXTRACTION-OWNERSHIP-001 (2026-12-30)
+
+- `GET /api/jrx/identity/extractions/:id`, `POST .../review`, `POST .../apply`, and `POST /extract` now require the extraction or source `document_parsing` row to belong to the caller. Sequential ids previously let any signed-in user read or rewrite another user's Aadhaar/PAN/passport fields.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

@@ -33,6 +33,15 @@ function buildLLMRequest(opts: { prompt: string; systemPrompt: string; model?: s
   };
 }
 
+function sameOwner(ownerId: unknown, callerId: unknown): boolean {
+  if (ownerId === undefined || ownerId === null || callerId === undefined || callerId === null) {
+    return false;
+  }
+  const owner = String(ownerId).trim();
+  const caller = String(callerId).trim();
+  return owner.length > 0 && caller.length > 0 && owner === caller;
+}
+
 export class IdentityExtractionService {
   // NV-LLM-001 (R2): direct RealLLMService removed; all calls go through
   // executeWithFullSafetyRing.
@@ -44,7 +53,9 @@ export class IdentityExtractionService {
       where: eq(documentParsing.id, documentId),
     });
 
-    if (!document || !document.extractedText) {
+    // Fail closed on a missing row or a document owned by someone else so a
+    // signed-in caller cannot point extract at another user's Aadhaar/PAN parse.
+    if (!document || !sameOwner(document.userId, userId) || !document.extractedText) {
       throw new Error('Document not found or text not extracted yet');
     }
 
@@ -129,11 +140,14 @@ export class IdentityExtractionService {
     return extraction;
   }
 
-  async getExtraction(extractionId: number): Promise<any> {
+  async getExtraction(extractionId: number, userId?: string): Promise<any> {
     // @ts-expect-error NV-TS230 legacy typing gap (TS2339)
-    return db!.query.identityExtractions.findFirst({
+    const extraction = await db!.query.identityExtractions.findFirst({
       where: eq(identityExtractions.id, extractionId),
     });
+    if (!extraction) return undefined;
+    if (userId !== undefined && !sameOwner(extraction.userId, userId)) return undefined;
+    return extraction;
   }
 
   async getUserExtractions(userId: string): Promise<any[]> {
@@ -142,6 +156,8 @@ export class IdentityExtractionService {
   }
 
   async reviewExtraction(extractionId: number, reviewedBy: string, correctedFields?: any): Promise<any> {
+    const existing = await this.getExtraction(extractionId, reviewedBy);
+    if (!existing) return undefined;
     const updates: any = {
       status: 'reviewed',
       reviewedBy,
@@ -170,7 +186,9 @@ export class IdentityExtractionService {
     return updated;
   }
 
-  async applyToProfile(extractionId: number): Promise<any> {
+  async applyToProfile(extractionId: number, userId: string): Promise<any> {
+    const existing = await this.getExtraction(extractionId, userId);
+    if (!existing) return undefined;
     const [updated] = await db!.update(identityExtractions).set({
       // @ts-expect-error NV-TS230 legacy typing gap (TS2353)
       appliedToProfile: true,
