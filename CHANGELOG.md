@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-PIPELINE-PII-GUARDRAILS-001 (2026-12-30)
+
+- Unit tests for 13-step pipeline sanitise/injection/PII/RAG helpers, safety-pipeline PII redaction and PCI-DSS hard block, request/response guardrail enforcement, and template-mode/tier/jurisdiction gates.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
