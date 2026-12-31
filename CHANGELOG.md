@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-SDK-GATEWAY-CONSOLE-AUTH-001 (2026-12-31)
+
+- Unit tests for the SDK gateway API-key path (missing/invalid/inactive/revoked/expired/unbound keys, inactive or deleted apps, production org fail-closed, prompt injection, 1 MiB body cap, daily token budget, RPM, nested PII redaction) and Console JWT auth (`authenticateToken`, `optionalAuth`, `roleSatisfies`, `requireRole`, `requireAdmin`, one-time stream tokens, production token minting).
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
