@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Security — JRX-LEGAL-WORK-OWNERSHIP-001 (2026-12-31)
+
+- `GET /api/jrx/legal-work/runs`, `GET /runs/:id`, and `POST /runs/:id/evaluate` now return only the authenticated caller's runs. Create stamps the JWT user, SDK customer user, or SDK application id instead of leaving `userId` empty.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

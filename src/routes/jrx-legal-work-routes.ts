@@ -11,6 +11,7 @@ import {
   getLegalWorkRun,
   getLegalWorkRunAsync,
   getLegalWorkTask,
+  legalWorkRunOwnedBy,
   listLegalWorkRuns,
   listLegalWorkTasks,
 } from '../services/jrx-legal-work-service.js';
@@ -33,6 +34,35 @@ function requirePlane(res: Response): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * JWT auth sets `req.user.id` / `organizationId`. SDK keys set `sdkContext`
+ * and often omit `req.user`. Prefer the partner customer user when present so
+ * two customers of one application cannot read each other's drafts.
+ */
+function callerLegalWorkOwner(req: Request): { userId: string; orgId?: string } | null {
+  const sdk = req.sdkContext;
+  const user = (req as Request & { user?: { id?: string | number; userId?: string | number; organizationId?: string | number; orgId?: string | number } }).user;
+  const customerUserId = sdk?.customerUserId != null ? String(sdk.customerUserId).trim() : '';
+  const jwtUserId = user?.id ?? user?.userId;
+  const applicationId = sdk?.applicationId;
+  const userId = customerUserId
+    || (jwtUserId != null && String(jwtUserId).trim() !== '' ? String(jwtUserId).trim() : '')
+    || (applicationId != null && Number(applicationId) > 0 ? `sdk-app:${applicationId}` : '');
+  if (!userId) return null;
+  const orgRaw = user?.organizationId ?? user?.orgId ?? sdk?.customerOrgId ?? sdk?.organizationId;
+  const orgId = orgRaw == null || String(orgRaw).trim() === '' ? undefined : String(orgRaw);
+  return { userId, orgId };
+}
+
+function requireOwner(req: Request, res: Response): { userId: string; orgId?: string } | null {
+  const owner = callerLegalWorkOwner(req);
+  if (!owner) {
+    sendApiError(res, 'FORBIDDEN');
+    return null;
+  }
+  return owner;
 }
 
 /** GET /api/jrx/legal-work/tasks */
@@ -69,14 +99,16 @@ router.post('/runs', async (req, res) => {
     sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'instruction (min 10 chars) is required' });
     return;
   }
+  const owner = requireOwner(req, res);
+  if (!owner) return;
   try {
     const run = await createLegalWorkRun({
       instruction,
       context: req.body?.context ? String(req.body.context) : undefined,
       jurisdiction: req.body?.jurisdiction ? String(req.body.jurisdiction) : 'IN',
       taskId: req.body?.taskId ? String(req.body.taskId) : undefined,
-      userId: (req as any).user?.id || (req as any).userId,
-      orgId: (req as any).user?.orgId || (req as any).orgId,
+      userId: owner.userId,
+      orgId: owner.orgId,
     });
     res.status(202).json({ success: true, data: run });
   } catch (e) {
@@ -84,15 +116,19 @@ router.post('/runs', async (req, res) => {
   }
 });
 
-router.get('/runs', (_req, res) => {
+router.get('/runs', (req, res) => {
   if (!requirePlane(res)) return;
-  sendApiSuccess(res, listLegalWorkRuns());
+  const owner = requireOwner(req, res);
+  if (!owner) return;
+  sendApiSuccess(res, listLegalWorkRuns(50, owner.userId));
 });
 
 router.get('/runs/:id', async (req, res) => {
   if (!requirePlane(res)) return;
+  const owner = requireOwner(req, res);
+  if (!owner) return;
   const run = (await getLegalWorkRunAsync(req.params.id)) || getLegalWorkRun(req.params.id);
-  if (!run) {
+  if (!legalWorkRunOwnedBy(run, owner.userId)) {
     sendApiError(res, 'NOT_FOUND');
     return;
   }
@@ -101,7 +137,14 @@ router.get('/runs/:id', async (req, res) => {
 
 router.post('/runs/:id/evaluate', async (req, res) => {
   if (!requirePlane(res)) return;
+  const owner = requireOwner(req, res);
+  if (!owner) return;
   try {
+    const existing = (await getLegalWorkRunAsync(req.params.id)) || getLegalWorkRun(req.params.id);
+    if (!legalWorkRunOwnedBy(existing, owner.userId)) {
+      sendApiError(res, 'NOT_FOUND');
+      return;
+    }
     const run = await evaluateLegalWorkRun(req.params.id);
     sendApiSuccess(res, run);
   } catch (e) {
@@ -120,14 +163,16 @@ router.post('/evaluate', async (req, res) => {
     sendApiError(res, 'BAD_REQUEST', { overrideMessage: 'instruction (min 10 chars) is required' });
     return;
   }
+  const owner = requireOwner(req, res);
+  if (!owner) return;
   try {
     const run = await createLegalWorkRun({
       instruction,
       context: req.body?.context ? String(req.body.context) : undefined,
       jurisdiction: req.body?.jurisdiction ? String(req.body.jurisdiction) : 'IN',
       taskId: req.body?.taskId ? String(req.body.taskId) : undefined,
-      userId: (req as any).user?.id || (req as any).userId || (req as any).sdkContext?.customerUserId,
-      orgId: (req as any).user?.orgId || (req as any).orgId || (req as any).sdkContext?.organizationId,
+      userId: owner.userId,
+      orgId: owner.orgId,
     });
     /* Wave-C sync evaluate: allow up to Queen wall (default 300s, cap 590s). */
     const deadline = Date.now() + Math.min(

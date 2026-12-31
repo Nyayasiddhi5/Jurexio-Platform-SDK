@@ -222,10 +222,18 @@ export async function getLegalWorkRunAsync(runId: string): Promise<LegalWorkRun 
   return runs.get(runId) || (await hydrateFromDb(runId));
 }
 
-export function listLegalWorkRuns(limit = 50): LegalWorkRun[] {
+export function listLegalWorkRuns(limit = 50, ownerId?: string): LegalWorkRun[] {
+  // Fail closed: an unscoped list would return every caller's instruction,
+  // context, and draft. Callers must pass the authenticated owner id.
+  if (!ownerId) return [];
   return Array.from(runs.values())
+    .filter((run) => String(run.userId ?? '') === ownerId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, limit);
+}
+
+export function legalWorkRunOwnedBy(run: LegalWorkRun | undefined, ownerId: string): run is LegalWorkRun {
+  return Boolean(run && ownerId && String(run.userId ?? '') === ownerId);
 }
 
 async function generateViaJrxSafetyRing(
