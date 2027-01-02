@@ -2,6 +2,11 @@
 
 ## [1.0.0] — Unreleased
 
+### Fixed — JRX-DOC-ORG-GRAPHRAG-ISOLATION-001 (2027-01-02)
+
+- Document upload, list, and search now bind the caller organisation from JWT `organizationId` instead of falling back to org `1`.
+- GraphRAG indexing stores the ingest `orgId`, and document search drops graph hits whose connected documents the caller does not own.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).

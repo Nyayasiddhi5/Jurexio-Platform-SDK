@@ -9,6 +9,7 @@ import { authenticateToken as authenticate } from '../middleware/auth.js';
 import { nyvDocIntelligence } from '../services/jrx-document-intelligence-orchestrator.js';
 import { createLogger } from '../utils/logger.js';
 import { consentGate } from '../middleware/jrx-consent-gate.js';
+import { resolveCallerOrgId } from '../utils/jrx-caller-org.js';
 
 const docAnalyzeLogger = createLogger('doc-analyze');
 
@@ -43,8 +44,7 @@ router.post('/extract', consentGate({ purpose: 'document_storage', triggeredBy: 
         fileSizeBytes: buffer.length,
         mimeType: fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         userId: String(user?.id ?? 'anon'),
-        // @ts-expect-error NV-TS230 legacy typing gap (TS2551)
-        orgId: String(user?.orgId ?? user?.org_id ?? '1'),
+        orgId: resolveCallerOrgId(user as { organizationId?: unknown; orgId?: unknown; org_id?: unknown } | undefined),
         // @ts-expect-error NV-TS230 legacy typing gap (TS2339)
         platform: String(user?.platform ?? 'nv'),
         customMetadata: { source: 'doc-analyze-legacy-extract', asyncMode: 'true' },
@@ -144,8 +144,7 @@ router.post('/extract-and-analyze', consentGate({ purpose: 'ai_processing', trig
         fileSizeBytes: buffer.length,
         mimeType: fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         userId: String(user?.id ?? 'anon'),
-        // @ts-expect-error NV-TS230 legacy typing gap (TS2551)
-        orgId: String(user?.orgId ?? user?.org_id ?? '1'),
+        orgId: resolveCallerOrgId(user as { organizationId?: unknown; orgId?: unknown; org_id?: unknown } | undefined),
         // @ts-expect-error NV-TS230 legacy typing gap (TS2339)
         platform: String(user?.platform ?? 'nv'),
         customMetadata: {

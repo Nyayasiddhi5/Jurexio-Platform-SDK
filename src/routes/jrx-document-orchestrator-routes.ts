@@ -33,6 +33,7 @@ import { nyvGraphRAGLegal } from '../services/rag/jrx-graphrag-legal-service.js'
 import { nvDocAccessGuard } from '../middleware/jrx-doc-access-guard.js';
 import { getJrxDmsConfig } from '../config/jrx-dms-config.js';
 import { consentGate } from '../middleware/jrx-consent-gate.js';
+import { resolveCallerOrgId } from '../utils/jrx-caller-org.js';
 
 const logger = createLogger('doc-orchestrator-routes');
 const router = Router();
@@ -93,8 +94,7 @@ function getUser(req: Request): { userId: string; orgId: string; platform: strin
   const user = req.user;
   return {
     userId: String(user?.id ?? user?.userId ?? 'anonymous'),
-    // @ts-expect-error NV-TS230 legacy typing gap (TS2551)
-    orgId: String(user?.orgId ?? user?.org_id ?? '1'),
+    orgId: resolveCallerOrgId(user as { organizationId?: unknown; orgId?: unknown; org_id?: unknown } | undefined),
     // @ts-expect-error NV-TS230 legacy typing gap (TS2339)
     platform: String(user?.platform ?? 'nv'),
   };

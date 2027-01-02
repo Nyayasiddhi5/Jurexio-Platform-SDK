@@ -40,6 +40,7 @@ import { nyvDocumentStorage } from './jrx-document-storage-service.js';
 import { nyvRagPipeline } from './rag/jrx-rag-pipeline-enhanced.js';
 import { nvOcrAdapterService } from './document-pipeline/jrx-got-ocr-adapter-service.js';
 import { JRX_RAG, JRX_STORAGE } from '../config/jrx-master-config.js';
+import { filterGraphResultsByOwnedDocs } from '../utils/jrx-caller-org.js';
 
 const require = createRequire(import.meta.url);
 
@@ -413,6 +414,7 @@ export class JrxDocumentIntelligenceOrchestrator extends EventEmitter {
           const graphResult = await nyvGraphRAGLegal.indexDocument({
             docId, text: extractedText, fileName, jurisdiction: jurisdiction ?? 'IN',
             documentClass: payload.documentClass,
+            orgId,
           });
           graphNodesAdded = graphResult.nodesAdded;
         } catch (graphErr: any) {
@@ -527,6 +529,7 @@ export class JrxDocumentIntelligenceOrchestrator extends EventEmitter {
         try {
           const { nyvGraphRAGLegal } = await import('./rag/jrx-graphrag-legal-service.js');
           graphResults = await nyvGraphRAGLegal.search(req.query, req.orgId, req.userId, 5);
+          graphResults = await this.scopeGraphResultsToCaller(graphResults, req.userId);
         } catch {}
       }
 
@@ -568,6 +571,33 @@ export class JrxDocumentIntelligenceOrchestrator extends EventEmitter {
   }
 
   // ── PRIVATE HELPERS ───────────────────────────────────────────────────────
+
+  /**
+   * GraphRAG search matches `org_id IS NULL`, and document indexing previously
+   * omitted orgId, so party names and docIds from every tenant were returned.
+   * Keep only hits whose connected documents belong to the caller.
+   */
+  private async scopeGraphResultsToCaller(
+    results: GraphSearchResult[],
+    userId: string,
+  ): Promise<GraphSearchResult[]> {
+    if (!results.length) return [];
+    try {
+      const rows = await db.execute(sql`
+        SELECT doc_id
+        FROM nv_schema.nv_document_ingest_status
+        WHERE user_id = ${userId}
+      `);
+      const owned = new Set<string>();
+      for (const row of ((rows as any).rows ?? rows ?? []) as Array<{ doc_id?: unknown }>) {
+        if (row?.doc_id != null) owned.add(String(row.doc_id));
+      }
+      return filterGraphResultsByOwnedDocs(results, owned);
+    } catch (err: any) {
+      logger.warn('graphrag_scope_failed', { userId, error: err?.message });
+      return [];
+    }
+  }
 
   private validateFile(req: IngestRequest): void {
     const MAX_SIZE = 100 * 1024 * 1024; // 100MB
