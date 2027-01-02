@@ -2,6 +2,10 @@
 
 ## [1.0.0] — Unreleased
 
+### Added — JRX-TEST-COVERAGE-REFRESH-WHATSAPP-HMAC-001 (2027-01-02)
+
+- Unit tests for Console refresh-token rotation and reuse rejection, WhatsApp Meta webhook verify-token checks, and inbound SDK `X-JRX-Signature` HMAC validation.
+
 ### Fixed — JRX-PARTNER-SMOKE-SCRIPTS-001 (2026-10-20)
 
 - Added `scripts/jrx-partner-smoke.sh`, `scripts/jrx-demo-probe-ec2.sh`, `scripts/jrx-live-sdk-matrix.sh` for `partner:smoke:*`, `demo:probe:ec2`, and `sdk:matrix:ec2` npm targets (JRX EC2 only; no secret logging).
